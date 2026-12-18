@@ -1,147 +1,137 @@
-ដើម្បីបង្កើតប្រព័ន្ធ ឬ Tool បកប្រែ និងបញ្ចូលសំឡេងស្វ័យប្រវត្តិ (AI Video Dubbing) ពីវីដេអូរឿងចិនមកជាវីដេអូនិយាយភាសាខ្មែរ អ្នកអាចសរសេរកូដ (Code) ដោយប្រើភាសា Python រួមផ្សំជាមួយបច្ចេកវិទ្យា AI តាមដំណាក់កាលដូចខាងក្រោម៖
-
----
-
-### ដំណើរការបច្ចេកទេស (Workflow)
-
-1. ទាញយកសំឡេងចេញពីវីដេអូ (Audio Extraction): បំបែកសំឡេងចេញពីវីដេអូចិន។
-
-2. បំប្លែងសំឡេងចិនទៅជាអក្សរ (Speech-to-Text - STT): ស្ដាប់សំឡេងតួអង្គចិន រួចបម្លែងជាអក្សរចិនព្រមទាំងកំណត់ពេលវេលា (Timestamps)។
-
-3. បកប្រែពីភាសាចិនទៅភាសាខ្មែរ (Translation): បកប្រែអត្ថបទចិនមកជាភាសាខ្មែរ។
-
-4. បំប្លែងអក្សរខ្មែរទៅជាសំឡេងនិយាយ (Text-to-Speech - TTS): យកអត្ថបទខ្មែរមកបង្កើតជាសំឡេងនិយាយភាសាខ្មែរ។
-
-5. បញ្ចូលសំឡេងថ្មីទៅក្នុងវីដេអូ (Audio-Video Merging): ដាក់សំឡេងខ្មែរចូលទៅក្នុងវីដេអូដើមវិញ។
-
----
-
-### ឧបករណ៍ និងបណ្ណាល័យ (APIs & Libraries) ដែលត្រូវប្រើ៖
-
-- Python Libraries: `moviepy`, `pydub` (សម្រាប់កាត់តសំឡេង និងវីដេអូ)
-
-- STT (ចិន): `OpenAI Whisper` (គំរូ AI ដ៏ល្អបំផុតសម្រាប់ស្ដាប់ភាសាចិន)
-
-- Translation: `OpenAI GPT-4o` ឬ `DeepL API` ឬ `Google Translate API`
-
-- TTS (ខ្មែរ): `Google Cloud Text-to-Speech` (មានសំឡេងភាសាខ្មែរស្រាប់) ឬសេវាដូចជា `ElevenLabs` / សេវាក្នុងស្រុក
-
----
-
-### ឧទាហរណ៍កូដគំរូសាមញ្ញ (Python Script):
-
-```python
-
 import os
+import tempfile
+import subprocess
+from flask import Flask, request, jsonify, send_file
+from pydub import AudioSegment
 
-from moviepy.editor import VideoFileClip, AudioFileClip
+app = Flask(__name__)
 
-import whisper
+# កំណត់កម្រិតទំហំ upload (ឧទាហរណ៍ 100MB)
+app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024
 
-from google.cloud import texttospeech
 
-from googletrans import Translator
+def adjust_audio_to_duration(audio_path: str, target_ms: int, out_path: str) -> str:
+    """ពន្លឿន ឬពន្យឺតសំឡេងខ្មែរតាម FFmpeg atempo ឱ្យជិតនឹងរយៈពេលដើម"""
+    audio = AudioSegment.from_file(audio_path)
+    current_ms = max(len(audio), 1)
+    ratio = current_ms / max(target_ms, 1)
 
-def process_video_dubbing(input_video_path, output_video_path):
+    # កំណត់ដែន ratio ដើម្បីកុំឱ្យសំឡេងខូចខ្លាំងពេក
+    ratio = max(0.75, min(1.35, ratio))
 
-    # ១. ទាញយកសំឡេងពីវីដេអូ
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            audio_path,
+            "-filter:a",
+            f"atempo={ratio:.3f}",
+            out_path,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return out_path
 
-    print("កំពុងទាញយកសំឡេងពីវីដេអូ...")
 
-    video = VideoFileClip(input_video_path)
-
-    temp_audio = "temp_chinese.wav"
-
-    video.audio.write_audiofile(temp_audio)
-
-    # ២. បម្លែងសំឡេងចិនទៅជាអក្សរដោយប្រើ Whisper
-
-    print("កំពុងបំប្លែងសំឡេងចិនទៅជាអក្សរ...")
-
-    stt_model = whisper.load_model("base")
-
-    result = stt_model.transcribe(temp_audio, language="zh")
-
-    chinese_text = result["text"]
-
-    print(f"អត្ថបទចិន៖ {chinese_text}")
-
-    # ៣. បកប្រែទៅជាភាសាខ្មែរ
-
-    print("កំពុងបកប្រែជាភាសាខ្មែរ...")
-
-    translator = Translator()
-
-    khmer_translation = translator.translate(chinese_text, src='zh-cn', dest='km')
-
-    khmer_text = khmer_translation.text
-
-    print(f"អត្ថបទខ្មែរ៖ {khmer_text}")
-
-    # ៤. បង្កើតសំឡេងនិយាយជាភាសាខ្មែរ (ឧទាហរណ៍ប្រើ Google TTS API)
-
-    print("កំពុងបង្កើតសំឡេងនិយាយភាសាខ្មែរ...")
-
-    client = texttospeech.TextToSpeechClient()
-
-    synthesis_input = texttospeech.SynthesisInput(text=khmer_text)
-
-    
-
-    voice = texttospeech.VoiceSelectionParams(
-
-        language_code="km-KH",
-
-        ssml_gender=texttospeech.SsmlVoiceGender.NEUTRAL
-
+def extract_audio(video_path: str, wav_path: str) -> None:
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            video_path,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            wav_path,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
 
-    audio_config = texttospeech.AudioConfig(
 
-        audio_encoding=texttospeech.AudioEncoding.MP3
-
+def merge_audio_video(video_path: str, dubbed_audio_path: str, output_path: str) -> None:
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            video_path,
+            "-i",
+            dubbed_audio_path,
+            "-c:v",
+            "copy",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-shortest",
+            output_path,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
 
-    
 
-    response = client.synthesize_speech(
+def build_timeline_track(segments: list[dict], total_duration_ms: int, work_dir: str) -> str:
+    """
+    segments: បញ្ជី [{"start_ms": 0, "end_ms": 2500, "tts_path": "seg1.mp3"}, ...]
+    បង្កើត track សំឡេងខ្មែរពេញមួយវីដេអូតាមពេលវេលា
+    """
+    timeline = AudioSegment.silent(duration=total_duration_ms)
 
-        input=synthesis_input, voice=voice, audio_config=audio_config
+    for i, seg in enumerate(segments):
+        start_ms = int(seg["start_ms"])
+        end_ms = int(seg["end_ms"])
+        target_ms = max(300, end_ms - start_ms)
 
-    )
+        fitted_path = os.path.join(work_dir, f"fitted_{i}.wav")
+        adjust_audio_to_duration(seg["tts_path"], target_ms, fitted_path)
 
-    
+        fitted_audio = AudioSegment.from_file(fitted_path)
+        timeline = timeline.overlay(fitted_audio, position=start_ms)
 
-    khmer_audio_path = "output_khmer.mp3"
+    final_audio_path = os.path.join(work_dir, "khmer_timeline.wav")
+    timeline.export(final_audio_path, format="wav")
+    return final_audio_path
 
-    with open(khmer_audio_path, "wb") as out:
 
-        out.write(response.audio_content)
+@app.get("/health")
+def health():
+    return jsonify({
+        "status": "ok",
+        "gemini_key_configured": bool(os.getenv("GEMINI_API_KEY")),
+    })
 
-    # ៥. បញ្ចូលសំឡេងខ្មែរថ្មីទៅក្នុងវីដេអូដើម
 
-    print("កំពុងបញ្ចូលសំឡេងទៅក្នុងវីដេអូ...")
+@app.post("/merge-dub")
+def merge_dub():
+    """
+    ទទួលវីដេអូ (video) + សំឡេងខ្មែរដែលបានផ្គុំរួច (audio)
+    ដើម្បីសាកល្បង merge លើ Render ដោយមិនបាច់រត់ Whisper ធ្ងន់ក្នុង server
+    """
+    if "video" not in request.files or "audio" not in request.files:
+        return jsonify({"error": "ត្រូវការផ្ញើទាំង video និង audio"}), 400
 
-    new_audio = AudioFileClip(khmer_audio_path)
+    with tempfile.TemporaryDirectory() as tmp:
+        video_path = os.path.join(tmp, "input.mp4")
+        audio_path = os.path.join(tmp, "khmer.mp3")
+        out_path = os.path.join(tmp, "output_khmer.mp4")
 
-    final_video = video.set_audio(new_audio)
+        request.files["video"].save(video_path)
+        request.files["audio"].save(audio_path)
 
-    final_video.write_videofile(output_video_path, codec="libx264", audio_codec="aac")
+        merge_audio_video(video_path, audio_path, out_path)
+        return send_file(out_path, as_attachment=True, download_name="output_khmer.mp4")
 
-    
 
-    print("ការបកប្រែ និងបញ្ចូលសំឡេងជោគជ័យ!")
-
-# ដំណើរការមុខងារ
-
-# process_video_dubbing("movie_chinese.mp4", "movie_khmer.mp4")
-
-```
-
----
-
-### បញ្ហាប្រឈម និងដំណោះស្រាយបន្ថែម (Pro Tips):
-
-* ការតម្រឹមពេលវេលា (Lip-sync & Timing): សំឡេងខ្មែរអាចនិយាយវែង ឬខ្លីជាងសំឡេងចិនដើម។ ដើម្បីដោះស្រាយ អ្នកត្រូវកាត់សំឡេងតាម Timestamp នីមួយៗ (Sentence by sentence) រួចពន្លឿន ឬពន្យឺតល្បឿនសំឡេងខ្មែរឱ្យស៊ីគ្នាជាមួយចលនាមាត់។
-
-* សំឡេងផ្ទៃខាងក្រោយ (BGM / Sound Effects): ត្រូវប្រើ Tool ដូចជា `Demucs` ឬ `UVR5` ដើម្បីបំបែកសំឡេងមនុស្សនិយាយចេញពីសំឡេងតន្ត្រី (BGM) ដើម្បីកុំឱ្យបាត់សំឡេងតន្ត្រីកំដររឿងពេលបញ្ចូលសំឡេងខ្មែរថ្មី។
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", "10000"))
+    app.run(host="0.0.0.0", port=port)
