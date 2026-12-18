@@ -1,0 +1,147 @@
+ដើម្បីបង្កើតប្រព័ន្ធ ឬ Tool បកប្រែ និងបញ្ចូលសំឡេងស្វ័យប្រវត្តិ (AI Video Dubbing) ពីវីដេអូរឿងចិនមកជាវីដេអូនិយាយភាសាខ្មែរ អ្នកអាចសរសេរកូដ (Code) ដោយប្រើភាសា Python រួមផ្សំជាមួយបច្ចេកវិទ្យា AI តាមដំណាក់កាលដូចខាងក្រោម៖
+
+---
+
+### ដំណើរការបច្ចេកទេស (Workflow)
+
+1. ទាញយកសំឡេងចេញពីវីដេអូ (Audio Extraction): បំបែកសំឡេងចេញពីវីដេអូចិន។
+
+2. បំប្លែងសំឡេងចិនទៅជាអក្សរ (Speech-to-Text - STT): ស្ដាប់សំឡេងតួអង្គចិន រួចបម្លែងជាអក្សរចិនព្រមទាំងកំណត់ពេលវេលា (Timestamps)។
+
+3. បកប្រែពីភាសាចិនទៅភាសាខ្មែរ (Translation): បកប្រែអត្ថបទចិនមកជាភាសាខ្មែរ។
+
+4. បំប្លែងអក្សរខ្មែរទៅជាសំឡេងនិយាយ (Text-to-Speech - TTS): យកអត្ថបទខ្មែរមកបង្កើតជាសំឡេងនិយាយភាសាខ្មែរ។
+
+5. បញ្ចូលសំឡេងថ្មីទៅក្នុងវីដេអូ (Audio-Video Merging): ដាក់សំឡេងខ្មែរចូលទៅក្នុងវីដេអូដើមវិញ។
+
+---
+
+### ឧបករណ៍ និងបណ្ណាល័យ (APIs & Libraries) ដែលត្រូវប្រើ៖
+
+- Python Libraries: `moviepy`, `pydub` (សម្រាប់កាត់តសំឡេង និងវីដេអូ)
+
+- STT (ចិន): `OpenAI Whisper` (គំរូ AI ដ៏ល្អបំផុតសម្រាប់ស្ដាប់ភាសាចិន)
+
+- Translation: `OpenAI GPT-4o` ឬ `DeepL API` ឬ `Google Translate API`
+
+- TTS (ខ្មែរ): `Google Cloud Text-to-Speech` (មានសំឡេងភាសាខ្មែរស្រាប់) ឬសេវាដូចជា `ElevenLabs` / សេវាក្នុងស្រុក
+
+---
+
+### ឧទាហរណ៍កូដគំរូសាមញ្ញ (Python Script):
+
+```python
+
+import os
+
+from moviepy.editor import VideoFileClip, AudioFileClip
+
+import whisper
+
+from google.cloud import texttospeech
+
+from googletrans import Translator
+
+def process_video_dubbing(input_video_path, output_video_path):
+
+    # ១. ទាញយកសំឡេងពីវីដេអូ
+
+    print("កំពុងទាញយកសំឡេងពីវីដេអូ...")
+
+    video = VideoFileClip(input_video_path)
+
+    temp_audio = "temp_chinese.wav"
+
+    video.audio.write_audiofile(temp_audio)
+
+    # ២. បម្លែងសំឡេងចិនទៅជាអក្សរដោយប្រើ Whisper
+
+    print("កំពុងបំប្លែងសំឡេងចិនទៅជាអក្សរ...")
+
+    stt_model = whisper.load_model("base")
+
+    result = stt_model.transcribe(temp_audio, language="zh")
+
+    chinese_text = result["text"]
+
+    print(f"អត្ថបទចិន៖ {chinese_text}")
+
+    # ៣. បកប្រែទៅជាភាសាខ្មែរ
+
+    print("កំពុងបកប្រែជាភាសាខ្មែរ...")
+
+    translator = Translator()
+
+    khmer_translation = translator.translate(chinese_text, src='zh-cn', dest='km')
+
+    khmer_text = khmer_translation.text
+
+    print(f"អត្ថបទខ្មែរ៖ {khmer_text}")
+
+    # ៤. បង្កើតសំឡេងនិយាយជាភាសាខ្មែរ (ឧទាហរណ៍ប្រើ Google TTS API)
+
+    print("កំពុងបង្កើតសំឡេងនិយាយភាសាខ្មែរ...")
+
+    client = texttospeech.TextToSpeechClient()
+
+    synthesis_input = texttospeech.SynthesisInput(text=khmer_text)
+
+    
+
+    voice = texttospeech.VoiceSelectionParams(
+
+        language_code="km-KH",
+
+        ssml_gender=texttospeech.SsmlVoiceGender.NEUTRAL
+
+    )
+
+    audio_config = texttospeech.AudioConfig(
+
+        audio_encoding=texttospeech.AudioEncoding.MP3
+
+    )
+
+    
+
+    response = client.synthesize_speech(
+
+        input=synthesis_input, voice=voice, audio_config=audio_config
+
+    )
+
+    
+
+    khmer_audio_path = "output_khmer.mp3"
+
+    with open(khmer_audio_path, "wb") as out:
+
+        out.write(response.audio_content)
+
+    # ៥. បញ្ចូលសំឡេងខ្មែរថ្មីទៅក្នុងវីដេអូដើម
+
+    print("កំពុងបញ្ចូលសំឡេងទៅក្នុងវីដេអូ...")
+
+    new_audio = AudioFileClip(khmer_audio_path)
+
+    final_video = video.set_audio(new_audio)
+
+    final_video.write_videofile(output_video_path, codec="libx264", audio_codec="aac")
+
+    
+
+    print("ការបកប្រែ និងបញ្ចូលសំឡេងជោគជ័យ!")
+
+# ដំណើរការមុខងារ
+
+# process_video_dubbing("movie_chinese.mp4", "movie_khmer.mp4")
+
+```
+
+---
+
+### បញ្ហាប្រឈម និងដំណោះស្រាយបន្ថែម (Pro Tips):
+
+* ការតម្រឹមពេលវេលា (Lip-sync & Timing): សំឡេងខ្មែរអាចនិយាយវែង ឬខ្លីជាងសំឡេងចិនដើម។ ដើម្បីដោះស្រាយ អ្នកត្រូវកាត់សំឡេងតាម Timestamp នីមួយៗ (Sentence by sentence) រួចពន្លឿន ឬពន្យឺតល្បឿនសំឡេងខ្មែរឱ្យស៊ីគ្នាជាមួយចលនាមាត់។
+
+* សំឡេងផ្ទៃខាងក្រោយ (BGM / Sound Effects): ត្រូវប្រើ Tool ដូចជា `Demucs` ឬ `UVR5` ដើម្បីបំបែកសំឡេងមនុស្សនិយាយចេញពីសំឡេងតន្ត្រី (BGM) ដើម្បីកុំឱ្យបាត់សំឡេងតន្ត្រីកំដររឿងពេលបញ្ចូលសំឡេងខ្មែរថ្មី។
